@@ -1,0 +1,1394 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sony NetMD Studio — Gestor de MiniDisc</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        md: {
+                            bg: '#121212',
+                            surface: '#1a1a1c',
+                            panel: '#222225',
+                            border: '#2e2e32',
+                            cyan: '#00d2ff',
+                            orange: '#ff6b00',
+                            lcdBg: '#09191f',
+                            lcdText: '#38bdf8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Barras de desplazamiento oscuras personalizadas */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #121212;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #333338;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #00d2ff;
+        }
+
+        /* Efecto LCD retroiluminado */
+        .lcd-screen {
+            background: radial-gradient(circle at center, #0e2933 0%, #071318 100%);
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.8), 0 0 15px rgba(0, 210, 255, 0.08);
+            border: 1px solid #1e3a47;
+        }
+        .lcd-glow {
+            text-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+        }
+        .lcd-orange-glow {
+            text-shadow: 0 0 8px rgba(255, 107, 0, 0.65);
+        }
+
+        /* Animación de disco girando */
+        @keyframes spin-slow {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .disc-spinning {
+            animation: spin-slow 4s linear infinite;
+        }
+        .disc-fast {
+            animation: spin-slow 0.8s linear infinite;
+        }
+
+        /* Marquee suave para títulos largos en LCD */
+        @keyframes pulse-eq {
+            0%, 100% { height: 20%; }
+            50% { height: 95%; }
+        }
+        .eq-bar {
+            animation: pulse-eq 0.6s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body class="bg-md-bg text-gray-200 font-sans min-h-screen flex flex-col selection:bg-md-cyan selection:text-black">
+
+    <!-- Notificaciones Toast Flotantes -->
+    <div id="toast-container" class="fixed bottom-14 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Barra Superior / Cabecera del Dispositivo -->
+    <header class="bg-md-surface border-b border-md-border sticky top-0 z-30 backdrop-blur-md bg-opacity-95">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+            
+            <!-- Logo y Modelo -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-lg bg-gradient-to-br from-neutral-800 to-neutral-900 border border-neutral-700 flex items-center justify-center shadow-inner relative">
+                    <svg id="header-disc-icon" class="w-6 h-6 text-md-cyan transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3" y="3" width="18" height="18" rx="2" class="text-neutral-500" stroke="currentColor"/>
+                        <circle cx="12" cy="12" r="5.5" />
+                        <circle cx="12" cy="12" r="1.5" fill="currentColor"/>
+                    </svg>
+                    <span id="connection-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 absolute -top-1 -right-1 ring-2 ring-md-surface"></span>
+                </div>
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="font-bold tracking-wider text-sm text-white uppercase">SONY <span class="text-md-cyan">NetMD</span></span>
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-800 text-neutral-400 border border-neutral-700">WebUSB</span>
+                    </div>
+                    <div class="flex items-center gap-2 mt-0.5">
+                        <select id="device-model" onchange="changeDeviceModel()" class="bg-transparent text-xs font-mono text-gray-300 focus:outline-none cursor-pointer hover:text-md-cyan transition-colors">
+                            <option value="MZ-N10" class="bg-md-surface">MZ-N10 (10th Anniv. NetMD)</option>
+                            <option value="MZ-RH1" class="bg-md-surface">MZ-RH1 (Hi-MD / 1GB)</option>
+                            <option value="MZ-N707" class="bg-md-surface">MZ-N707 (Type-R MDLP)</option>
+                            <option value="MZ-R900" class="bg-md-surface">MZ-R900 (MDLP Portable)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Estado USB y Botón Conectar/Desconectar -->
+            <div class="flex items-center gap-3">
+                <div id="toc-status-badge" class="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-md-panel border border-md-border text-xs font-mono">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span id="toc-status-text" class="text-gray-300">TOC SINCRONIZADO</span>
+                </div>
+
+                <button id="btn-connect" onclick="toggleConnection()" class="px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all flex items-center gap-2 bg-neutral-800 hover:bg-neutral-700 text-md-cyan border border-md-cyan/30 shadow-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                    <span id="btn-connect-text">Desconectar USB</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Contenido Principal -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+        <!-- Columna Izquierda: Pantalla LCD, Controles de Reproducción y Espacio en Disco (5 cols) -->
+        <div class="lg:col-span-5 flex flex-col gap-5">
+
+            <!-- Módulo Pantalla LCD Retroiluminada Sony -->
+            <section class="bg-md-surface border border-md-border rounded-xl p-4 shadow-lg">
+                <div class="flex items-center justify-between mb-2.5">
+                    <span class="text-[11px] font-mono uppercase tracking-widest text-neutral-400 flex items-center gap-1.5">
+                        <span class="w-1.5 h-1.5 rounded-full bg-md-cyan"></span>
+                        Remote LCD RM-MC35ELK
+                    </span>
+                    <span id="lcd-battery" class="text-[11px] font-mono text-md-cyan flex items-center gap-1">
+                        <span>100%</span>
+                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M17 6H3a2 2 0 00-2 2v8a2 2 0 002 2h14a2 2 0 002-2v-1h2v-6h-2V8a2 2 0 00-2-2zm0 10H3V8h14v8z"/><path d="M5 10h10v4H5z"/></svg>
+                    </span>
+                </div>
+
+                <!-- Pantalla LCD -->
+                <div class="lcd-screen rounded-lg p-4 font-mono relative overflow-hidden select-none">
+                    <!-- Indicadores superiores LCD -->
+                    <div class="flex items-center justify-between text-[10px] tracking-wider text-sky-400/80 border-b border-sky-900/50 pb-1.5 mb-2.5">
+                        <div class="flex items-center gap-2">
+                            <span id="lcd-play-state" class="px-1.5 py-0.2 bg-sky-400/20 text-sky-300 rounded font-bold">STOP</span>
+                            <span id="lcd-mode-badge" class="text-md-orange font-bold lcd-orange-glow">SP</span>
+                            <span id="lcd-disc-type">MD80</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span id="lcd-eq-badge">BASS 1</span>
+                            <span id="lcd-avls-badge" class="hidden text-amber-400">AVLS</span>
+                            <span id="lcd-rep-badge">ALL</span>
+                        </div>
+                    </div>
+
+                    <!-- Cuerpo Principal LCD: Número de pista, Tiempo y Visualizador -->
+                    <div class="flex items-end justify-between gap-2 my-2">
+                        <div class="flex items-baseline gap-2">
+                            <span class="text-xs text-sky-500">TR</span>
+                            <span id="lcd-track-num" class="text-3xl font-bold text-sky-300 lcd-glow">01</span>
+                        </div>
+
+                        <!-- Barras de espectro simulado -->
+                        <div id="lcd-visualizer" class="flex items-end gap-1 h-7 pb-1 opacity-30 transition-opacity">
+                            <div class="w-1 bg-sky-400 rounded-t h-2"></div>
+                            <div class="w-1 bg-sky-400 rounded-t h-4"></div>
+                            <div class="w-1 bg-sky-400 rounded-t h-6"></div>
+                            <div class="w-1 bg-sky-400 rounded-t h-3"></div>
+                            <div class="w-1 bg-sky-400 rounded-t h-5"></div>
+                            <div class="w-1 bg-sky-400 rounded-t h-2"></div>
+                        </div>
+
+                        <div class="text-right">
+                            <div id="lcd-time" class="text-2xl sm:text-3xl font-bold text-sky-300 lcd-glow tracking-tight">00:00</div>
+                        </div>
+                    </div>
+
+                    <!-- Título de Pista y Título de Disco -->
+                    <div class="mt-3 pt-2 border-t border-sky-900/50 space-y-1">
+                        <div class="flex items-center gap-2 text-xs text-sky-200 truncate">
+                            <span class="text-sky-500 shrink-0">♪</span>
+                            <span id="lcd-track-title" class="truncate font-medium">Selecciona una pista</span>
+                        </div>
+                        <div class="flex items-center gap-2 text-[11px] text-sky-400/75 truncate">
+                            <span class="text-sky-600 shrink-0">💿</span>
+                            <span id="lcd-disc-title" class="truncate">MI MIX SYNTHWAVE 2026</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Controles de Transporte Físicos Simulados -->
+                <div class="grid grid-cols-5 gap-2 mt-4">
+                    <button onclick="prevTrack()" title="Pista Anterior" class="bg-md-panel hover:bg-neutral-700 active:scale-95 border border-md-border rounded-lg py-2.5 flex items-center justify-center text-gray-300 hover:text-md-cyan transition-all">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+                    </button>
+                    <button onclick="togglePlay()" id="btn-play" title="Reproducir / Pausar" class="col-span-2 bg-gradient-to-r from-cyan-600 to-sky-500 hover:from-cyan-500 hover:to-sky-400 active:scale-95 text-black font-bold rounded-lg py-2.5 flex items-center justify-center gap-1.5 shadow-md shadow-cyan-950/50 transition-all">
+                        <svg id="icon-play" class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                        <span id="text-play" class="text-xs uppercase tracking-wider">Play</span>
+                    </button>
+                    <button onclick="stopPlayback()" title="Detener" class="bg-md-panel hover:bg-neutral-700 active:scale-95 border border-md-border rounded-lg py-2.5 flex items-center justify-center text-gray-300 hover:text-md-orange transition-all">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+                    </button>
+                    <button onclick="nextTrack()" title="Siguiente Pista" class="bg-md-panel hover:bg-neutral-700 active:scale-95 border border-md-border rounded-lg py-2.5 flex items-center justify-center text-gray-300 hover:text-md-cyan transition-all">
+                        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                    </button>
+                </div>
+            </section>
+
+            <!-- Módulo de Capacidad del MiniDisc -->
+            <section class="bg-md-surface border border-md-border rounded-xl p-4 shadow-lg">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-md-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"/></svg>
+                        Capacidad del Disco
+                    </h2>
+                    <select id="disc-capacity-select" onchange="updateCapacityUI()" class="bg-md-panel border border-md-border rounded px-2 py-1 text-xs font-mono text-gray-200 focus:outline-none focus:border-md-cyan">
+                        <option value="80">MD 80 Min (Estándar)</option>
+                        <option value="74">MD 74 Min</option>
+                        <option value="1024">Hi-MD 1GB (Solo MZ-RH1)</option>
+                    </select>
+                </div>
+
+                <!-- Barra de Progreso Dinámica -->
+                <div class="w-full h-3 bg-neutral-900 rounded-full overflow-hidden border border-md-border p-0.5">
+                    <div id="storage-bar" class="h-full rounded-full bg-gradient-to-r from-md-cyan to-blue-500 transition-all duration-500" style="width: 35%;"></div>
+                </div>
+
+                <div class="flex justify-between items-center mt-2.5 text-xs font-mono">
+                    <div>
+                        <span class="text-neutral-400">Usado:</span>
+                        <span id="storage-used-text" class="text-white font-semibold">24:15</span>
+                    </div>
+                    <div>
+                        <span class="text-neutral-400">Libre (<span id="storage-mode-label" class="text-md-cyan">SP</span>):</span>
+                        <span id="storage-free-text" class="text-emerald-400 font-semibold">55:45</span>
+                    </div>
+                </div>
+
+                <!-- Equivalencias rápidas de tiempo libre según ATRAC -->
+                <div id="atrac-equivalents" class="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-md-border text-center font-mono text-[11px]">
+                    <div class="bg-md-panel rounded p-1.5 border border-md-border/60">
+                        <div class="text-neutral-400">Libre SP</div>
+                        <div id="free-sp" class="text-gray-200 font-semibold">55m</div>
+                    </div>
+                    <div class="bg-md-panel rounded p-1.5 border border-md-border/60">
+                        <div class="text-neutral-400">Libre LP2</div>
+                        <div id="free-lp2" class="text-md-cyan font-semibold">111m</div>
+                    </div>
+                    <div class="bg-md-panel rounded p-1.5 border border-md-border/60">
+                        <div class="text-neutral-400">Libre LP4</div>
+                        <div id="free-lp4" class="text-md-orange font-semibold">223m</div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Módulo de Transferencia NetMD / Agregar Música -->
+            <section class="bg-md-surface border border-md-border rounded-xl p-4 shadow-lg">
+                <div class="flex items-center justify-between mb-3">
+                    <h2 class="text-xs font-semibold uppercase tracking-wider text-gray-300 flex items-center gap-2">
+                        <svg class="w-4 h-4 text-md-cyan" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+                        Transferencia NetMD
+                    </h2>
+                    <span class="text-[10px] font-mono text-neutral-400">ATRAC3 / ATRAC3plus</span>
+                </div>
+
+                <!-- Selector de Calidad ATRAC -->
+                <div class="mb-3">
+                    <label class="block text-[11px] text-neutral-400 mb-1.5">Codificación de destino:</label>
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5" id="atrac-selector">
+                        <button type="button" onclick="selectAtracMode('SP')" data-mode="SP" class="atrac-btn active px-2 py-1.5 rounded-lg border text-left transition-all bg-md-cyan/15 border-md-cyan text-white">
+                            <div class="text-xs font-bold font-mono">SP</div>
+                            <div class="text-[10px] text-neutral-300">292 kbps</div>
+                        </button>
+                        <button type="button" onclick="selectAtracMode('LP2')" data-mode="LP2" class="atrac-btn px-2 py-1.5 rounded-lg border border-md-border bg-md-panel text-neutral-400 hover:text-white text-left transition-all">
+                            <div class="text-xs font-bold font-mono">LP2</div>
+                            <div class="text-[10px]">132 kbps</div>
+                        </button>
+                        <button type="button" onclick="selectAtracMode('LP4')" data-mode="LP4" class="atrac-btn px-2 py-1.5 rounded-lg border border-md-border bg-md-panel text-neutral-400 hover:text-white text-left transition-all">
+                            <div class="text-xs font-bold font-mono">LP4</div>
+                            <div class="text-[10px]">66 kbps</div>
+                        </button>
+                        <button type="button" onclick="selectAtracMode('PCM')" data-mode="PCM" class="atrac-btn px-2 py-1.5 rounded-lg border border-md-border bg-md-panel text-neutral-400 hover:text-white text-left transition-all">
+                            <div class="text-xs font-bold font-mono">PCM</div>
+                            <div class="text-[10px]">Hi-MD</div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Zona Drag & Drop -->
+                <div id="drop-zone" class="border-2 border-dashed border-neutral-700 hover:border-md-cyan rounded-xl p-5 text-center cursor-pointer transition-all bg-md-panel/40 group">
+                    <input type="file" id="audio-file-input" accept="audio/*" multiple class="hidden" onchange="handleFiles(this.files)">
+                    <svg class="w-8 h-8 mx-auto text-neutral-500 group-hover:text-md-cyan transition-colors mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/></svg>
+                    <p class="text-xs font-medium text-gray-300">Arrastra archivos de audio aquí o <span class="text-md-cyan underline">explora</span></p>
+                    <p class="text-[11px] text-neutral-500 mt-1">Soporta MP3, WAV, FLAC, OGG (Lectura real de duración)</p>
+                </div>
+
+                <!-- Botón para Pista Simulada Rápida -->
+                <div class="mt-3 flex gap-2">
+                    <button onclick="openManualTrackModal()" class="w-full py-2 px-3 rounded-lg bg-md-panel hover:bg-neutral-700 border border-md-border text-xs font-medium text-gray-200 flex items-center justify-center gap-2 transition-colors">
+                        <svg class="w-4 h-4 text-md-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+                        Agregar Pista Manual / Simulada
+                    </button>
+                </div>
+
+                <!-- Barra de Progreso de Grabación NetMD (Oculta por defecto) -->
+                <div id="transfer-progress-box" class="hidden mt-4 p-3 rounded-lg bg-neutral-900 border border-md-cyan/40">
+                    <div class="flex justify-between text-xs font-mono mb-1.5">
+                        <span id="transfer-label" class="text-md-cyan animate-pulse">Codificando ATRAC & Transfiriendo...</span>
+                        <span id="transfer-percent" class="text-white">0%</span>
+                    </div>
+                    <div class="w-full h-2 bg-neutral-800 rounded-full overflow-hidden">
+                        <div id="transfer-bar" class="h-full bg-md-cyan transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- Columna Derecha: Navegación de Pestañas (Gestor TOC y Configuración) (7 cols) -->
+        <div class="lg:col-span-7 flex flex-col">
+            <div class="bg-md-surface border border-md-border rounded-xl shadow-lg flex-1 flex flex-col overflow-hidden">
+                
+                <!-- Pestañas Superiores -->
+                <div class="flex border-b border-md-border bg-md-panel/50 px-4 pt-3 gap-2">
+                    <button onclick="switchTab('toc')" id="tab-toc" class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-md-border bg-md-surface text-md-cyan -mb-px flex items-center gap-2">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg>
+                        Gestor TOC (<span id="track-count-badge">0</span>)
+                    </button>
+                    <button onclick="switchTab('settings')" id="tab-settings" class="px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-gray-200 flex items-center gap-2">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        Configuración Equipo
+                    </button>
+                </div>
+
+                <!-- VISTA 1: GESTOR DE PISTAS (TOC) -->
+                <div id="view-toc" class="flex-1 flex flex-col">
+                    <!-- Barra de Título del Disco y Herramientas TOC -->
+                    <div class="p-4 border-b border-md-border bg-md-surface flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center gap-2 flex-1 min-w-[200px]">
+                            <span class="text-xs font-mono text-neutral-400">DISCO:</span>
+                            <input type="text" id="disc-title-input" value="MI MIX SYNTHWAVE 2026" maxlength="40" onchange="updateDiscTitle(this.value)" class="bg-md-panel border border-md-border focus:border-md-cyan rounded px-2.5 py-1 text-sm font-mono font-semibold text-white w-full max-w-xs focus:outline-none">
+                            <button onclick="focusDiscTitle()" title="Editar Título del Disco" class="p-1.5 rounded bg-md-panel hover:bg-neutral-700 text-neutral-300 hover:text-md-cyan border border-md-border">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+                            </button>
+                        </div>
+
+                        <div class="flex items-center gap-2">
+                            <button onclick="createGroupModal()" class="px-3 py-1.5 rounded-lg bg-md-panel hover:bg-neutral-700 border border-md-border text-xs font-medium text-gray-200 flex items-center gap-1.5 transition-colors">
+                                <svg class="w-3.5 h-3.5 text-md-orange" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+                                Crear Grupo MDLP
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Tabla de Pistas -->
+                    <div class="overflow-x-auto flex-1">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="border-b border-md-border bg-md-panel/40 text-[11px] font-mono uppercase text-neutral-400">
+                                    <th class="py-2.5 px-3 w-12 text-center">#</th>
+                                    <th class="py-2.5 px-3">Título de Pista / Grupo</th>
+                                    <th class="py-2.5 px-3 hidden sm:table-cell">Artista</th>
+                                    <th class="py-2.5 px-3 text-right">Duración</th>
+                                    <th class="py-2.5 px-3 text-center">Modo</th>
+                                    <th class="py-2.5 px-3 text-right hidden md:table-cell">Eq. SP</th>
+                                    <th class="py-2.5 px-3 text-right">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tracklist-body" class="divide-y divide-md-border/60 text-sm">
+                                <!-- Renderizado dinámicamente por JS -->
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Estado vacío si no hay pistas -->
+                    <div id="empty-disc-state" class="hidden py-16 px-4 text-center">
+                        <p class="font-mono text-sm text-neutral-400">BLANK DISC — NO TOC DATA</p>
+                        <p class="text-xs text-neutral-500 mt-1">Arrastra archivos de audio o agrega pistas simuladas para grabar en el MiniDisc.</p>
+                    </div>
+                </div>
+
+                <!-- VISTA 2: CONFIGURACIÓN DEL DISPOSITIVO (SETTINGS) -->
+                <div id="view-settings" class="hidden p-5 space-y-6 overflow-y-auto">
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <!-- Modo de Grabación por Defecto -->
+                        <div class="bg-md-panel/60 border border-md-border rounded-xl p-4">
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-md-cyan mb-1">Modo de Grabación por Defecto</label>
+                            <p class="text-xs text-neutral-400 mb-3">Define el códec ATRAC predeterminado al iniciar NetMD.</p>
+                            <select id="setting-rec-mode" onchange="saveSettings()" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-md-cyan">
+                                <option value="SP">SP (Stereo Standard - 292 kbps)</option>
+                                <option value="LP2">LP2 (MDLP 2x - 132 kbps)</option>
+                                <option value="LP4">LP4 (MDLP 4x - 66 kbps)</option>
+                                <option value="PCM">PCM (Linear PCM - Solo Hi-MD)</option>
+                            </select>
+                        </div>
+
+                        <!-- Modo de Reproducción -->
+                        <div class="bg-md-panel/60 border border-md-border rounded-xl p-4">
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-md-cyan mb-1">Modo de Reproducción (Play Mode)</label>
+                            <p class="text-xs text-neutral-400 mb-3">Secuencia de lectura del láser óptico.</p>
+                            <select id="setting-play-mode" onchange="saveSettings()" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-md-cyan">
+                                <option value="NORMAL">Normal (Secuencial)</option>
+                                <option value="ALL">Repeat All (Repetir Disco)</option>
+                                <option value="1">Repeat 1 (Repetir Pista)</option>
+                                <option value="SHUFFLE">Shuffle (Aleatorio)</option>
+                                <option value="PGM">Program (Programado)</option>
+                            </select>
+                        </div>
+
+                        <!-- Ecualizador / Digital Mega Bass -->
+                        <div class="bg-md-panel/60 border border-md-border rounded-xl p-4">
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-md-cyan mb-1">Digital Sound Preset / Mega Bass</label>
+                            <p class="text-xs text-neutral-400 mb-3">Realce de frecuencias graves DSP de Sony.</p>
+                            <select id="setting-eq" onchange="saveSettings()" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-md-cyan">
+                                <option value="OFF">Off (Plano / Studio)</option>
+                                <option value="BASS 1">Digital Mega Bass 1</option>
+                                <option value="BASS 2">Digital Mega Bass 2 (Intenso)</option>
+                                <option value="CUSTOM">Custom 6-Band EQ</option>
+                            </select>
+                        </div>
+
+                        <!-- Interruptores Hardware: AVLS & Synchro Rec -->
+                        <div class="bg-md-panel/60 border border-md-border rounded-xl p-4 flex flex-col justify-between gap-3">
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <div class="text-xs font-semibold text-white">AVLS (Limitador de Volumen)</div>
+                                    <div class="text-[11px] text-neutral-400">Protección auditiva automática</div>
+                                </div>
+                                <input type="checkbox" id="setting-avls" onchange="saveSettings()" class="w-4 h-4 accent-md-cyan rounded cursor-pointer">
+                            </div>
+                            <div class="border-t border-md-border pt-3 flex items-center justify-between">
+                                <div>
+                                    <div class="text-xs font-semibold text-white">Synchro Rec (Grabación Sincronizada)</div>
+                                    <div class="text-[11px] text-neutral-400">Inicia grabación al detectar señal óptica/USB</div>
+                                </div>
+                                <input type="checkbox" id="setting-synchro" checked onchange="saveSettings()" class="w-4 h-4 accent-md-cyan rounded cursor-pointer">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Gestión de TOC: Exportar, Importar y Formatear -->
+                    <div class="bg-md-panel/60 border border-md-border rounded-xl p-4">
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-200 mb-3">Operaciones de Tabla de Contenidos (TOC)</h3>
+                        <div class="flex flex-wrap gap-3">
+                            <button onclick="exportTOC('json')" class="px-3.5 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-md-border text-xs font-mono text-md-cyan flex items-center gap-2 transition-colors">
+                                <span>Exportar TOC (JSON)</span>
+                            </button>
+                            <button onclick="exportTOC('csv')" class="px-3.5 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-md-border text-xs font-mono text-gray-200 flex items-center gap-2 transition-colors">
+                                <span>Exportar Lista (CSV)</span>
+                            </button>
+                            <label class="px-3.5 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 border border-md-border text-xs font-mono text-gray-200 flex items-center gap-2 cursor-pointer transition-colors">
+                                <span>Importar TOC (JSON)</span>
+                                <input type="file" accept=".json" class="hidden" onchange="importTOC(this.files[0])">
+                            </label>
+                            <button onclick="openFormatModal()" class="ml-auto px-3.5 py-2 rounded-lg bg-red-950/60 hover:bg-red-900/80 border border-red-800/70 text-xs font-mono text-red-300 flex items-center gap-2 transition-colors">
+                                <span>Formatear Disco (Wipe TOC)</span>
+                            </button>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Pie de página discreto y elegante -->
+    <footer class="border-t border-md-border bg-md-surface/80 py-3.5 px-4 mt-auto">
+        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-500 gap-2">
+            <div class="font-mono text-[11px]">ATRAC DSP Engine • Simulador NetMD</div>
+            <div>Creado por <span class="text-gray-300 font-medium">Benjamín Betancur</span> • <a href="mailto:benjamin.betancur@gmail.com" class="text-md-cyan/80 hover:text-md-cyan transition-colors">benjamin.betancur@gmail.com</a></div>
+        </div>
+    </footer>
+
+    <!-- Modal Personalizado (Para agregar pista manual, crear grupo o confirmar formateo) -->
+    <div id="custom-modal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-md-surface border border-md-border rounded-xl max-w-md w-full p-5 shadow-2xl">
+            <h3 id="modal-title" class="text-base font-bold text-white mb-2">Título Modal</h3>
+            <div id="modal-body" class="space-y-3 text-sm text-gray-300"></div>
+            <div id="modal-actions" class="mt-5 flex justify-end gap-2"></div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // ESTADO GLOBAL DE LA APLICACIÓN NETMD
+        // ==========================================
+        const state = {
+            connected: true,
+            model: 'MZ-N10',
+            discCapacityMin: 80, // 80, 74, o 1024 (Hi-MD 1GB)
+            discTitle: 'MI MIX SYNTHWAVE 2026',
+            selectedAtracMode: 'SP',
+            playback: {
+                isPlaying: false,
+                currentTrackIndex: 0,
+                elapsedSeconds: 0,
+                timerInterval: null
+            },
+            settings: {
+                recMode: 'SP',
+                playMode: 'ALL',
+                eq: 'BASS 1',
+                avls: false,
+                synchro: true
+            },
+            tracks: [
+                { id: 1, title: 'Nightcall (Remastered)', artist: 'Kavinsky', duration: 258, mode: 'SP', group: 'Synthwave Vol. 1' },
+                { id: 2, title: 'Tech Noir', artist: 'GUNSHIP', duration: 297, mode: 'SP', group: 'Synthwave Vol. 1' },
+                { id: 3, title: 'Resonance', artist: 'HOME', duration: 212, mode: 'LP2', group: 'Chillwave' },
+                { id: 4, title: 'Running in the Night', artist: 'FM-84', duration: 270, mode: 'LP2', group: 'Chillwave' },
+                { id: 5, title: 'Sunset', artist: 'The Midnight', duration: 282, mode: 'LP4', group: '' }
+            ]
+        };
+
+        // Factores de compresión respecto a SP (1.0x)
+        const ATRAC_FACTORS = {
+            'SP': 1.0,
+            'LP2': 0.5,
+            'LP4': 0.25,
+            'PCM': 4.8 // PCM sin pérdida ocupa ~4.8x más que SP
+        };
+
+        // ==========================================
+        // INICIALIZACIÓN
+        // ==========================================
+        window.addEventListener('DOMContentLoaded', () => {
+            setupDragAndDrop();
+            renderTracklist();
+            updateCapacityUI();
+            updateLCD();
+        });
+
+        // ==========================================
+        // GESTIÓN DE CONEXIÓN Y MODELO
+        // ==========================================
+        function toggleConnection() {
+            const btn = document.getElementById('btn-connect');
+            const btnText = document.getElementById('btn-connect-text');
+            const dot = document.getElementById('connection-dot');
+            const statusText = document.getElementById('toc-status-text');
+            const discIcon = document.getElementById('header-disc-icon');
+
+            if (state.connected) {
+                stopPlayback();
+                state.connected = false;
+                btnText.textContent = 'Conectar USB';
+                dot.className = 'w-2.5 h-2.5 rounded-full bg-red-500 absolute -top-1 -right-1 ring-2 ring-md-surface';
+                statusText.textContent = 'DISPOSITIVO DESCONECTADO';
+                showToast('Sony ' + state.model + ' desconectado del puerto USB.', 'warning');
+            } else {
+                btnText.textContent = 'Leyendo TOC...';
+                discIcon.classList.add('disc-fast');
+                statusText.textContent = 'LEYENDO TOC...';
+                
+                setTimeout(() => {
+                    state.connected = true;
+                    discIcon.classList.remove('disc-fast');
+                    btnText.textContent = 'Desconectar USB';
+                    dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 absolute -top-1 -right-1 ring-2 ring-md-surface';
+                    statusText.textContent = 'TOC SINCRONIZADO';
+                    showToast('Conectado a Sony ' + state.model + ' vía NetMD.', 'success');
+                    updateLCD();
+                }, 800);
+            }
+        }
+
+        function changeDeviceModel() {
+            const select = document.getElementById('device-model');
+            state.model = select.value;
+            const capSelect = document.getElementById('disc-capacity-select');
+
+            if (state.model === 'MZ-RH1') {
+                capSelect.value = '1024';
+                showToast('Modo Hi-MD activado (Soporte 1GB y PCM).', 'info');
+            } else if (capSelect.value === '1024') {
+                capSelect.value = '80';
+                if (state.selectedAtracMode === 'PCM') selectAtracMode('SP');
+            }
+            updateCapacityUI();
+            updateLCD();
+        }
+
+        // ==========================================
+        // CÁLCULO DE ESPACIO Y CAPACIDAD ATRAC
+        // ==========================================
+        function getUsedSPSeconds() {
+            return state.tracks.reduce((acc, track) => {
+                const factor = ATRAC_FACTORS[track.mode] || 1.0;
+                return acc + (track.duration * factor);
+            }, 0);
+        }
+
+        function updateCapacityUI() {
+            const capSelect = document.getElementById('disc-capacity-select');
+            state.discCapacityMin = parseInt(capSelect.value, 10);
+            
+            // En Hi-MD 1GB equivale aprox a 470 min en SP (o ~13h en Hi-SP)
+            const totalSPSeconds = state.discCapacityMin === 1024 ? (470 * 60) : (state.discCapacityMin * 60);
+            const usedSPSeconds = getUsedSPSeconds();
+            const freeSPSeconds = Math.max(0, totalSPSeconds - usedSPSeconds);
+
+            const percent = Math.min(100, (usedSPSeconds / totalSPSeconds) * 100);
+            const bar = document.getElementById('storage-bar');
+            bar.style.width = `${percent}%`;
+
+            if (percent > 90) {
+                bar.className = 'h-full rounded-full bg-gradient-to-r from-orange-500 to-red-500 transition-all duration-500';
+            } else {
+                bar.className = 'h-full rounded-full bg-gradient-to-r from-md-cyan to-blue-500 transition-all duration-500';
+            }
+
+            // Tiempo libre según el modo ATRAC seleccionado para grabar
+            const currentFactor = ATRAC_FACTORS[state.selectedAtracMode] || 1.0;
+            const freeInSelectedMode = freeSPSeconds / currentFactor;
+
+            document.getElementById('storage-used-text').textContent = formatTime(Math.round(usedSPSeconds)) + ' (eq. SP)';
+            document.getElementById('storage-mode-label').textContent = state.selectedAtracMode;
+            document.getElementById('storage-free-text').textContent = formatTime(Math.round(freeInSelectedMode));
+
+            document.getElementById('free-sp').textContent = Math.floor(freeSPSeconds / 60) + 'm';
+            document.getElementById('free-lp2').textContent = Math.floor((freeSPSeconds * 2) / 60) + 'm';
+            document.getElementById('free-lp4').textContent = Math.floor((freeSPSeconds * 4) / 60) + 'm';
+
+            document.getElementById('lcd-disc-type').textContent = state.discCapacityMin === 1024 ? 'Hi-MD' : `MD${state.discCapacityMin}`;
+        }
+
+        function selectAtracMode(mode) {
+            if (mode === 'PCM' && state.model !== 'MZ-RH1') {
+                showToast('PCM sin pérdida requiere el modelo Hi-MD (MZ-RH1).', 'warning');
+                return;
+            }
+            state.selectedAtracMode = mode;
+            document.querySelectorAll('.atrac-btn').forEach(btn => {
+                if (btn.dataset.mode === mode) {
+                    btn.className = 'atrac-btn active px-2 py-1.5 rounded-lg border text-left transition-all bg-md-cyan/15 border-md-cyan text-white';
+                } else {
+                    btn.className = 'atrac-btn px-2 py-1.5 rounded-lg border border-md-border bg-md-panel text-neutral-400 hover:text-white text-left transition-all';
+                }
+            });
+            updateCapacityUI();
+        }
+
+        // ==========================================
+        // PANTALLA LCD Y REPRODUCCIÓN SIMULADA
+        // ==========================================
+        function updateLCD() {
+            const track = state.tracks[state.playback.currentTrackIndex];
+            const playStateEl = document.getElementById('lcd-play-state');
+            const trackNumEl = document.getElementById('lcd-track-num');
+            const timeEl = document.getElementById('lcd-time');
+            const titleEl = document.getElementById('lcd-track-title');
+            const discTitleEl = document.getElementById('lcd-disc-title');
+            const modeBadge = document.getElementById('lcd-mode-badge');
+            const visualizer = document.getElementById('lcd-visualizer');
+            const discIcon = document.getElementById('header-disc-icon');
+
+            discTitleEl.textContent = state.discTitle || 'UNTITLED DISC';
+            document.getElementById('lcd-eq-badge').textContent = state.settings.eq;
+            document.getElementById('lcd-rep-badge').textContent = state.settings.playMode;
+            
+            const avlsBadge = document.getElementById('lcd-avls-badge');
+            state.settings.avls ? avlsBadge.classList.remove('hidden') : avlsBadge.classList.add('hidden');
+
+            if (!state.connected) {
+                playStateEl.textContent = 'NO USB';
+                trackNumEl.textContent = '--';
+                timeEl.textContent = '--:--';
+                titleEl.textContent = 'CONECTE EL REPRODUCTOR NETMD';
+                visualizer.classList.add('opacity-20');
+                discIcon.classList.remove('disc-spinning');
+                return;
+            }
+
+            if (!track || state.tracks.length === 0) {
+                playStateEl.textContent = 'BLANK';
+                trackNumEl.textContent = '00';
+                timeEl.textContent = '00:00';
+                titleEl.textContent = 'DISCO EN BLANCO';
+                modeBadge.textContent = state.selectedAtracMode;
+                visualizer.classList.add('opacity-20');
+                discIcon.classList.remove('disc-spinning');
+                return;
+            }
+
+            trackNumEl.textContent = String(state.playback.currentTrackIndex + 1).padStart(2, '0');
+            timeEl.textContent = formatTime(state.playback.elapsedSeconds);
+            titleEl.textContent = `${track.title} — ${track.artist}`;
+            modeBadge.textContent = track.mode;
+
+            if (state.playback.isPlaying) {
+                playStateEl.textContent = 'PLAY ▶';
+                playStateEl.className = 'px-1.5 py-0.2 bg-emerald-400/20 text-emerald-300 rounded font-bold';
+                visualizer.classList.remove('opacity-30');
+                visualizer.querySelectorAll('div').forEach((bar, i) => {
+                    bar.classList.add('eq-bar');
+                    bar.style.animationDelay = `${i * 0.12}s`;
+                });
+                discIcon.classList.add('disc-spinning');
+            } else {
+                playStateEl.textContent = state.playback.elapsedSeconds > 0 ? 'PAUSE ❚❚' : 'STOP ■';
+                playStateEl.className = 'px-1.5 py-0.2 bg-sky-400/20 text-sky-300 rounded font-bold';
+                visualizer.classList.add('opacity-30');
+                visualizer.querySelectorAll('div').forEach(bar => bar.classList.remove('eq-bar'));
+                discIcon.classList.remove('disc-spinning');
+            }
+        }
+
+        function playTrack(index) {
+            if (!checkConnected()) return;
+            if (index < 0 || index >= state.tracks.length) return;
+
+            state.playback.currentTrackIndex = index;
+            state.playback.elapsedSeconds = 0;
+            state.playback.isPlaying = true;
+
+            startPlaybackTimer();
+            updatePlayButtonUI();
+            renderTracklist();
+            updateLCD();
+        }
+
+        function togglePlay() {
+            if (!checkConnected()) return;
+            if (state.tracks.length === 0) {
+                showToast('El MiniDisc no contiene pistas.', 'warning');
+                return;
+            }
+
+            state.playback.isPlaying = !state.playback.isPlaying;
+            if (state.playback.isPlaying) {
+                startPlaybackTimer();
+            } else {
+                clearInterval(state.playback.timerInterval);
+            }
+            updatePlayButtonUI();
+            renderTracklist();
+            updateLCD();
+        }
+
+        function stopPlayback() {
+            state.playback.isPlaying = false;
+            state.playback.elapsedSeconds = 0;
+            clearInterval(state.playback.timerInterval);
+            updatePlayButtonUI();
+            renderTracklist();
+            updateLCD();
+        }
+
+        function nextTrack() {
+            if (!checkConnected() || state.tracks.length === 0) return;
+            let nextIdx = state.playback.currentTrackIndex + 1;
+            if (nextIdx >= state.tracks.length) nextIdx = 0;
+            playTrack(nextIdx);
+        }
+
+        function prevTrack() {
+            if (!checkConnected() || state.tracks.length === 0) return;
+            if (state.playback.elapsedSeconds > 3) {
+                state.playback.elapsedSeconds = 0;
+                updateLCD();
+                return;
+            }
+            let prevIdx = state.playback.currentTrackIndex - 1;
+            if (prevIdx < 0) prevIdx = state.tracks.length - 1;
+            playTrack(prevIdx);
+        }
+
+        function startPlaybackTimer() {
+            clearInterval(state.playback.timerInterval);
+            state.playback.timerInterval = setInterval(() => {
+                const track = state.tracks[state.playback.currentTrackIndex];
+                if (!track) return stopPlayback();
+
+                state.playback.elapsedSeconds++;
+                if (state.playback.elapsedSeconds >= track.duration) {
+                    if (state.settings.playMode === '1') {
+                        state.playback.elapsedSeconds = 0;
+                    } else if (state.playback.currentTrackIndex < state.tracks.length - 1) {
+                        nextTrack();
+                    } else if (state.settings.playMode === 'ALL') {
+                        playTrack(0);
+                    } else {
+                        stopPlayback();
+                    }
+                }
+                updateLCD();
+            }, 1000);
+        }
+
+        function updatePlayButtonUI() {
+            const textPlay = document.getElementById('text-play');
+            const iconPlay = document.getElementById('icon-play');
+            if (state.playback.isPlaying) {
+                textPlay.textContent = 'Pause';
+                iconPlay.innerHTML = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
+            } else {
+                textPlay.textContent = 'Play';
+                iconPlay.innerHTML = '<path d="M8 5v14l11-7z"/>';
+            }
+        }
+
+        // ==========================================
+        // GESTOR DE PISTAS (TOC)
+        // ==========================================
+        function renderTracklist() {
+            const tbody = document.getElementById('tracklist-body');
+            const emptyState = document.getElementById('empty-disc-state');
+            document.getElementById('track-count-badge').textContent = state.tracks.length;
+
+            if (state.tracks.length === 0) {
+                tbody.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            let currentGroup = null;
+            let html = '';
+
+            state.tracks.forEach((track, idx) => {
+                // Encabezado de Grupo MDLP si cambia
+                if (track.group && track.group !== currentGroup) {
+                    currentGroup = track.group;
+                    html += `
+                        <tr class="bg-md-panel/80 border-y border-md-border">
+                            <td colspan="7" class="py-1.5 px-3 text-xs font-mono text-md-orange flex items-center gap-2">
+                                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M2 6a2 2 0 012-2h5l2 2h5a2 2 0 012 2v6a2 2 0 01-2 2H4a2 2 0 01-2-2V6z"/></svg>
+                                <span>GRUPO MDLP: ${escapeHTML(track.group)}</span>
+                            </td>
+                        </tr>
+                    `;
+                } else if (!track.group) {
+                    currentGroup = null;
+                }
+
+                const isCurrent = idx === state.playback.currentTrackIndex;
+                const spEqSec = Math.round(track.duration * (ATRAC_FACTORS[track.mode] || 1));
+                const modeColor = track.mode === 'SP' ? 'text-sky-400 bg-sky-950/70 border-sky-800' :
+                                  track.mode === 'LP2' ? 'text-emerald-400 bg-emerald-950/70 border-emerald-800' :
+                                  track.mode === 'LP4' ? 'text-amber-400 bg-amber-950/70 border-amber-800' :
+                                  'text-purple-400 bg-purple-950/70 border-purple-800';
+
+                html += `
+                    <tr class="group hover:bg-md-panel/60 transition-colors ${isCurrent ? 'bg-md-cyan/10' : ''}">
+                        <td class="py-2.5 px-3 text-center font-mono text-xs ${isCurrent ? 'text-md-cyan font-bold' : 'text-neutral-500'}">
+                            ${isCurrent && state.playback.isPlaying ? '▶' : String(idx + 1).padStart(2, '0')}
+                        </td>
+                        <td class="py-2.5 px-3">
+                            <div class="flex items-center gap-2">
+                                <span ondblclick="renameTrack(${idx})" class="font-medium text-gray-100 cursor-pointer hover:text-md-cyan transition-colors" title="Doble clic para renombrar">${escapeHTML(track.title)}</span>
+                            </div>
+                            <div class="text-xs text-neutral-400 sm:hidden">${escapeHTML(track.artist)}</div>
+                        </td>
+                        <td class="py-2.5 px-3 text-xs text-neutral-400 hidden sm:table-cell">${escapeHTML(track.artist)}</td>
+                        <td class="py-2.5 px-3 text-right font-mono text-xs text-gray-300">${formatTime(track.duration)}</td>
+                        <td class="py-2.5 px-3 text-center">
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold border ${modeColor}">${track.mode}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-right font-mono text-xs text-neutral-500 hidden md:table-cell">${formatTime(spEqSec)}</td>
+                        <td class="py-2.5 px-3 text-right">
+                            <div class="inline-flex items-center gap-1">
+                                <button onclick="playTrack(${idx})" title="Reproducir" class="p-1.5 rounded hover:bg-neutral-700 text-neutral-300 hover:text-md-cyan transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                                </button>
+                                <button onclick="renameTrack(${idx})" title="Renombrar" class="p-1.5 rounded hover:bg-neutral-700 text-neutral-400 hover:text-white transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                </button>
+                                <button onclick="moveTrack(${idx}, -1)" title="Subir en TOC" ${idx === 0 ? 'disabled' : ''} class="p-1.5 rounded hover:bg-neutral-700 text-neutral-400 hover:text-white disabled:opacity-30 transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
+                                </button>
+                                <button onclick="moveTrack(${idx}, 1)" title="Bajar en TOC" ${idx === state.tracks.length - 1 ? 'disabled' : ''} class="p-1.5 rounded hover:bg-neutral-700 text-neutral-400 hover:text-white disabled:opacity-30 transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                                </button>
+                                <button onclick="deleteTrack(${idx})" title="Borrar Pista (Erase)" class="p-1.5 rounded hover:bg-red-950 text-neutral-400 hover:text-red-400 transition-colors">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                                </button>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            tbody.innerHTML = html;
+        }
+
+        function moveTrack(index, direction) {
+            if (!checkConnected()) return;
+            const newIndex = index + direction;
+            if (newIndex < 0 || newIndex >= state.tracks.length) return;
+
+            const temp = state.tracks[index];
+            state.tracks[index] = state.tracks[newIndex];
+            state.tracks[newIndex] = temp;
+
+            if (state.playback.currentTrackIndex === index) {
+                state.playback.currentTrackIndex = newIndex;
+            } else if (state.playback.currentTrackIndex === newIndex) {
+                state.playback.currentTrackIndex = index;
+            }
+
+            renderTracklist();
+            updateLCD();
+            showToast('TOC Edit: Orden de pistas actualizado.', 'info');
+        }
+
+        function deleteTrack(index) {
+            if (!checkConnected()) return;
+            const removed = state.tracks.splice(index, 1)[0];
+            if (state.playback.currentTrackIndex >= state.tracks.length) {
+                state.playback.currentTrackIndex = Math.max(0, state.tracks.length - 1);
+            }
+            if (state.tracks.length === 0) stopPlayback();
+
+            renderTracklist();
+            updateCapacityUI();
+            updateLCD();
+            showToast(`Pista "${removed.title}" borrada del TOC.`, 'info');
+        }
+
+        function renameTrack(index) {
+            if (!checkConnected()) return;
+            const track = state.tracks[index];
+            openModal(
+                'Renombrar Pista en TOC',
+                `
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Título de la pista</label>
+                    <input type="text" id="modal-track-title" value="${escapeHTML(track.title)}" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Artista</label>
+                    <input type="text" id="modal-track-artist" value="${escapeHTML(track.artist)}" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Grupo MDLP (Opcional)</label>
+                    <input type="text" id="modal-track-group" value="${escapeHTML(track.group || '')}" placeholder="Ej. Álbum 1" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                `,
+                [
+                    { text: 'Cancelar', class: 'bg-neutral-800 text-gray-300', onClick: closeModal },
+                    {
+                        text: 'Guardar en TOC',
+                        class: 'bg-md-cyan text-black font-semibold',
+                        onClick: () => {
+                            const newTitle = document.getElementById('modal-track-title').value.trim();
+                            const newArtist = document.getElementById('modal-track-artist').value.trim();
+                            const newGroup = document.getElementById('modal-track-group').value.trim();
+                            if (newTitle) {
+                                track.title = newTitle;
+                                track.artist = newArtist || 'Desconocido';
+                                track.group = newGroup;
+                                renderTracklist();
+                                updateLCD();
+                                showToast('TOC actualizado correctamente.', 'success');
+                            }
+                            closeModal();
+                        }
+                    }
+                ]
+            );
+        }
+
+        function updateDiscTitle(val) {
+            state.discTitle = val.trim() || 'UNTITLED DISC';
+            updateLCD();
+            showToast('Título del disco actualizado en TOC.', 'info');
+        }
+
+        function focusDiscTitle() {
+            const input = document.getElementById('disc-title-input');
+            input.focus();
+            input.select();
+        }
+
+        function createGroupModal() {
+            if (!checkConnected()) return;
+            if (state.tracks.length === 0) {
+                showToast('Agrega pistas antes de crear un grupo MDLP.', 'warning');
+                return;
+            }
+            openModal(
+                'Crear Grupo MDLP',
+                `
+                <p class="text-xs text-neutral-400 mb-2">Asigna un nombre de carpeta MDLP a un rango de pistas.</p>
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Nombre del Grupo</label>
+                    <input type="text" id="group-name-input" placeholder="Ej. Favoritas 80s" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                <div class="grid grid-cols-2 gap-2 mt-2">
+                    <div>
+                        <label class="block text-xs text-neutral-400 mb-1">Desde pista #</label>
+                        <input type="number" id="group-from" min="1" max="${state.tracks.length}" value="1" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-1.5 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-xs text-neutral-400 mb-1">Hasta pista #</label>
+                        <input type="number" id="group-to" min="1" max="${state.tracks.length}" value="${Math.min(2, state.tracks.length)}" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-1.5 text-sm text-white">
+                    </div>
+                </div>
+                `,
+                [
+                    { text: 'Cancelar', class: 'bg-neutral-800 text-gray-300', onClick: closeModal },
+                    {
+                        text: 'Agrupar Pistas',
+                        class: 'bg-md-orange text-black font-semibold',
+                        onClick: () => {
+                            const name = document.getElementById('group-name-input').value.trim();
+                            const from = parseInt(document.getElementById('group-from').value, 10) - 1;
+                            const to = parseInt(document.getElementById('group-to').value, 10) - 1;
+                            if (name && from >= 0 && to < state.tracks.length && from <= to) {
+                                for (let i = from; i <= to; i++) {
+                                    state.tracks[i].group = name;
+                                }
+                                renderTracklist();
+                                showToast(`Grupo "${name}" creado.`, 'success');
+                            }
+                            closeModal();
+                        }
+                    }
+                ]
+            );
+        }
+
+        // ==========================================
+        // TRANSFERENCIA NETMD Y LECTURA DE AUDIO REAL
+        // ==========================================
+        function setupDragAndDrop() {
+            const dropZone = document.getElementById('drop-zone');
+            const fileInput = document.getElementById('audio-file-input');
+
+            dropZone.addEventListener('click', () => fileInput.click());
+
+            dropZone.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                dropZone.classList.add('border-md-cyan', 'bg-md-cyan/10');
+            });
+
+            dropZone.addEventListener('dragleave', () => {
+                dropZone.classList.remove('border-md-cyan', 'bg-md-cyan/10');
+            });
+
+            dropZone.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dropZone.classList.remove('border-md-cyan', 'bg-md-cyan/10');
+                if (e.dataTransfer.files.length) {
+                    handleFiles(e.dataTransfer.files);
+                }
+            });
+        }
+
+        async function handleFiles(fileList) {
+            if (!checkConnected()) return;
+            const files = Array.from(fileList).filter(f => f.type.startsWith('audio/') || /\.(mp3|wav|flac|ogg|m4a)$/i.test(f.name));
+            
+            if (files.length === 0) {
+                showToast('Selecciona archivos de audio válidos (MP3, WAV, FLAC, OGG).', 'warning');
+                return;
+            }
+
+            const newTracks = [];
+            for (const file of files) {
+                const duration = await getAudioDuration(file);
+                const cleanName = file.name.replace(/\.[^/.]+$/, "");
+                const parts = cleanName.split(' - ');
+                newTracks.push({
+                    id: Date.now() + Math.random(),
+                    title: parts.length > 1 ? parts[1] : cleanName,
+                    artist: parts.length > 1 ? parts[0] : 'Audio Local',
+                    duration: Math.max(1, Math.round(duration)),
+                    mode: state.selectedAtracMode,
+                    group: ''
+                });
+            }
+
+            simulateNetMDTransfer(newTracks);
+        }
+
+        function getAudioDuration(file) {
+            return new Promise((resolve) => {
+                const audio = document.createElement('audio');
+                const objectUrl = URL.createObjectURL(file);
+                audio.src = objectUrl;
+                audio.addEventListener('loadedmetadata', () => {
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(audio.duration || 180);
+                });
+                audio.addEventListener('error', () => {
+                    URL.revokeObjectURL(objectUrl);
+                    resolve(180); // Fallback 3:00 si el navegador no decodifica el contenedor
+                });
+            });
+        }
+
+        function openManualTrackModal() {
+            if (!checkConnected()) return;
+            openModal(
+                'Agregar Pista Manual / Simulada',
+                `
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Título de la pista</label>
+                    <input type="text" id="manual-title" value="Midnight City" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Artista</label>
+                    <input type="text" id="manual-artist" value="M83" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                <div>
+                    <label class="block text-xs text-neutral-400 mb-1">Duración (MM:SS)</label>
+                    <input type="text" id="manual-duration" value="04:03" class="w-full bg-md-bg border border-md-border rounded-lg px-3 py-2 text-sm font-mono text-white focus:outline-none focus:border-md-cyan">
+                </div>
+                `,
+                [
+                    { text: 'Cancelar', class: 'bg-neutral-800 text-gray-300', onClick: closeModal },
+                    {
+                        text: 'Transferir al MD',
+                        class: 'bg-md-cyan text-black font-semibold',
+                        onClick: () => {
+                            const title = document.getElementById('manual-title').value.trim() || 'Pista Sin Título';
+                            const artist = document.getElementById('manual-artist').value.trim() || 'Artista Desconocido';
+                            const durStr = document.getElementById('manual-duration').value.trim();
+                            const seconds = parseDurationString(durStr);
+
+                            closeModal();
+                            simulateNetMDTransfer([{
+                                id: Date.now(),
+                                title,
+                                artist,
+                                duration: seconds,
+                                mode: state.selectedAtracMode,
+                                group: ''
+                            }]);
+                        }
+                    }
+                ]
+            );
+        }
+
+        function simulateNetMDTransfer(tracksToAdd) {
+            // Verificar espacio disponible
+            const totalSPSeconds = state.discCapacityMin === 1024 ? (470 * 60) : (state.discCapacityMin * 60);
+            const currentUsedSP = getUsedSPSeconds();
+            const neededSP = tracksToAdd.reduce((acc, t) => acc + (t.duration * (ATRAC_FACTORS[t.mode] || 1)), 0);
+
+            if (currentUsedSP + neededSP > totalSPSeconds) {
+                showToast('Espacio insuficiente en el MiniDisc. Prueba modo LP2 o LP4.', 'error');
+                return;
+            }
+
+            const progressBox = document.getElementById('transfer-progress-box');
+            const progressBar = document.getElementById('transfer-bar');
+            const progressPercent = document.getElementById('transfer-percent');
+            const progressLabel = document.getElementById('transfer-label');
+            const discIcon = document.getElementById('header-disc-icon');
+
+            progressBox.classList.remove('hidden');
+            discIcon.classList.add('disc-fast');
+            let progress = 0;
+
+            const interval = setInterval(() => {
+                progress += Math.floor(Math.random() * 18) + 10;
+                if (progress >= 100) {
+                    progress = 100;
+                    clearInterval(interval);
+                    progressLabel.textContent = 'Grabando System File (TOC)...';
+                    
+                    setTimeout(() => {
+                        state.tracks.push(...tracksToAdd);
+                        progressBox.classList.add('hidden');
+                        progressBar.style.width = '0%';
+                        discIcon.classList.remove('disc-fast');
+                        renderTracklist();
+                        updateCapacityUI();
+                        updateLCD();
+                        showToast(`${tracksToAdd.length} pista(s) transferida(s) en modo ${state.selectedAtracMode}.`, 'success');
+                    }, 450);
+                }
+                progressBar.style.width = `${progress}%`;
+                progressPercent.textContent = `${progress}%`;
+            }, 160);
+        }
+
+        // ==========================================
+        // CONFIGURACIÓN Y EXPORTACIÓN TOC
+        // ==========================================
+        function switchTab(tab) {
+            const tocView = document.getElementById('view-toc');
+            const settingsView = document.getElementById('view-settings');
+            const tabToc = document.getElementById('tab-toc');
+            const tabSettings = document.getElementById('tab-settings');
+
+            if (tab === 'toc') {
+                tocView.classList.remove('hidden');
+                settingsView.classList.add('hidden');
+                tabToc.className = 'px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-md-border bg-md-surface text-md-cyan -mb-px flex items-center gap-2';
+                tabSettings.className = 'px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-gray-200 flex items-center gap-2';
+            } else {
+                tocView.classList.add('hidden');
+                settingsView.classList.remove('hidden');
+                tabSettings.className = 'px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-md-border bg-md-surface text-md-cyan -mb-px flex items-center gap-2';
+                tabToc.className = 'px-4 py-2.5 text-xs font-semibold uppercase tracking-wider rounded-t-lg border-t border-x border-transparent text-neutral-400 hover:text-gray-200 flex items-center gap-2';
+            }
+        }
+
+        function saveSettings() {
+            state.settings.recMode = document.getElementById('setting-rec-mode').value;
+            state.settings.playMode = document.getElementById('setting-play-mode').value;
+            state.settings.eq = document.getElementById('setting-eq').value;
+            state.settings.avls = document.getElementById('setting-avls').checked;
+            state.settings.synchro = document.getElementById('setting-synchro').checked;
+
+            selectAtracMode(state.settings.recMode);
+            updateLCD();
+            showToast('Configuración guardada en memoria EEPROM del equipo.', 'info');
+        }
+
+        function openFormatModal() {
+            if (!checkConnected()) return;
+            openModal(
+                'Formatear MiniDisc (All Erase)',
+                `<p class="text-sm text-red-300">¿Estás seguro de que deseas borrar toda la Tabla de Contenidos (TOC) del disco <strong>"${escapeHTML(state.discTitle)}"</strong>? Esta acción eliminará todas las pistas.</p>`,
+                [
+                    { text: 'Cancelar', class: 'bg-neutral-800 text-gray-300', onClick: closeModal },
+                    {
+                        text: 'Sí, Formatear Disco',
+                        class: 'bg-red-600 text-white font-semibold',
+                        onClick: () => {
+                            stopPlayback();
+                            state.tracks = [];
+                            state.discTitle = 'BLANK DISC';
+                            document.getElementById('disc-title-input').value = state.discTitle;
+                            renderTracklist();
+                            updateCapacityUI();
+                            updateLCD();
+                            closeModal();
+                            showToast('TOC borrado. Disco listo para grabar.', 'warning');
+                        }
+                    }
+                ]
+            );
+        }
+
+        function exportTOC(format) {
+            let content = '';
+            let mime = '';
+            let ext = '';
+
+            if (format === 'json') {
+                content = JSON.stringify({
+                    model: state.model,
+                    discTitle: state.discTitle,
+                    capacity: state.discCapacityMin,
+                    tracks: state.tracks
+                }, null, 2);
+                mime = 'application/json';
+                ext = 'json';
+            } else {
+                const rows = [['#', 'Titulo', 'Artista', 'Duracion', 'Modo', 'Grupo']];
+                state.tracks.forEach((t, i) => {
+                    rows.push([i + 1, `"${t.title}"`, `"${t.artist}"`, formatTime(t.duration), t.mode, `"${t.group || ''}"`]);
+                });
+                content = rows.map(r => r.join(',')).join('\n');
+                mime = 'text/csv';
+                ext = 'csv';
+            }
+
+            const blob = new Blob([content], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `NetMD_TOC_${state.discTitle.replace(/\s+/g, '_')}.${ext}`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast(`TOC exportado en formato ${ext.toUpperCase()}.`, 'success');
+        }
+
+        function importTOC(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (Array.isArray(data.tracks)) {
+                        stopPlayback();
+                        state.discTitle = data.discTitle || 'IMPORTED DISC';
+                        document.getElementById('disc-title-input').value = state.discTitle;
+                        state.tracks = data.tracks;
+                        renderTracklist();
+                        updateCapacityUI();
+                        updateLCD();
+                        showToast('TOC importado exitosamente.', 'success');
+                    } else {
+                        throw new Error('Formato inválido');
+                    }
+                } catch (err) {
+                    showToast('Error al leer el archivo JSON de TOC.', 'error');
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // ==========================================
+        // UTILIDADES Y MODALES
+        // ==========================================
+        function checkConnected() {
+            if (!state.connected) {
+                showToast('Dispositivo desconectado. Presiona "Conectar USB".', 'error');
+                return false;
+            }
+            return true;
+        }
+
+        function formatTime(totalSeconds) {
+            const mins = Math.floor(totalSeconds / 60);
+            const secs = Math.floor(totalSeconds % 60);
+            return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        }
+
+        function parseDurationString(str) {
+            const parts = str.split(':').map(Number);
+            if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+                return (parts[0] * 60) + parts[1];
+            }
+            return 210; // Default 3:30
+        }
+
+        function escapeHTML(str) {
+            return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const borderColors = {
+                success: 'border-emerald-500 text-emerald-300',
+                error: 'border-red-500 text-red-300',
+                warning: 'border-md-orange text-amber-300',
+                info: 'border-md-cyan text-sky-300'
+            };
+
+            toast.className = `bg-md-surface/95 backdrop-blur border-l-4 ${borderColors[type] || borderColors.info} px-4 py-2.5 rounded-r-lg shadow-xl text-xs font-mono transition-all duration-300 translate-y-2 opacity-0`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('translate-y-2', 'opacity-0');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function openModal(title, bodyHTML, buttons) {
+            const modal = document.getElementById('custom-modal');
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-body').innerHTML = bodyHTML;
+            const actions = document.getElementById('modal-actions');
+            actions.innerHTML = '';
+
+            buttons.forEach(btn => {
+                const button = document.createElement('button');
+                button.textContent = btn.text;
+                button.className = `px-4 py-2 rounded-lg text-xs transition-opacity hover:opacity-90 ${btn.class}`;
+                button.onclick = btn.onClick;
+                actions.appendChild(button);
+            });
+
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeModal() {
+            const modal = document.getElementById('custom-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    </script>
+</body>
+</html>
